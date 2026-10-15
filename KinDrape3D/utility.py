@@ -215,14 +215,14 @@ def plot_drape_results(field, P, X, Y, Z, *, label="Shear angle [deg]",
     fig : matplotlib.figure.Figure
         Figure handle.
     """
-    if X.ndim != 2:
-        F = CT2DInt((X.ravel(), Y.ravel()), Z.ravel(), fill_value=np.min(Z))
-        X_grid, Y_grid = np.meshgrid(
-            np.linspace(np.min(X), np.max(X), 100),
-            np.linspace(np.min(Y), np.max(Y), 100),
-        )
-        Z_grid = F(X_grid, Y_grid)
-        X, Y, Z = X_grid, Y_grid, Z_grid
+ #   if X.ndim != 2:
+ #       F = CT2DInt((X.ravel(), Y.ravel()), Z.ravel(), fill_value=np.min(Z))
+ #       X_grid, Y_grid = np.meshgrid(
+ #           np.linspace(np.min(X), np.max(X), 100),
+ #           np.linspace(np.min(Y), np.max(Y), 100),
+ #       )
+ #       Z_grid = F(X_grid, Y_grid)
+ #       X, Y, Z = X_grid, Y_grid, Z_grid
 
     # --- Reduce field to one value per cell ---------------------------------
     field = np.asarray(field, dtype=float)
@@ -253,10 +253,17 @@ def plot_drape_results(field, P, X, Y, Z, *, label="Shear angle [deg]",
     # --- Plot surface + cell polygons ---------------------------------------
     fig = plt.figure()
     ax = Axes3D(fig, auto_add_to_figure=0)
-    fig.add_axes(ax)
+    fig.add_axes(ax) 
+    
+    ax.plot_trisurf(
+    X.ravel(), Y.ravel(), Z.ravel(),
+    color=(0.6, 0.7, 0.8),
+    alpha=0.4,
+    linewidth=0
+    )
 
-    ax.plot_surface(X, Y, Z, rstride=2, cstride=2, color=(0.6, 0.7, 0.8), 
-                    alpha=0.4)
+#    ax.plot_surface(X, Y, Z, rstride=2, cstride=2, color=(0.6, 0.7, 0.8), 
+#                    alpha=0.4)
 
     pc = art3d.Poly3DCollection(P, cmap=cmap_name)
     pc.set_facecolor(rgba.tolist())

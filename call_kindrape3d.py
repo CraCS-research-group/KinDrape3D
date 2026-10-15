@@ -24,7 +24,7 @@ def main():
     # ---------------------------------------------------------------------
     # Valid choices: "point_cloud", "hemisphere_fillet", "hemisphere", "ramp",
     #                "double_curved"
-    tool_case = "hemisphere_fillet"
+    tool_case = "point_cloud"
     # ---------------------------------------------------------------------
     # Tool definition
     # ---------------------------------------------------------------------
@@ -122,7 +122,7 @@ def main():
     # ---------------------------------------------------------------------
     initial_conditions = {
         # Origin point on the mould
-        "drape_start_mould_xy": [0.0, 0.0], 
+        "drape_start_mould_xy": [0.0, 4.7], 
         
         # Origin point on the fabric
         "drape_start_fabric_us": [mesh["L"] / 2, mesh["W"] / 2], 
@@ -212,7 +212,7 @@ def main():
         )
     
     # Export cell centre coordinates and fibre directions to a .csv file
-    kd3d.utility.export_cell_centre_csv(P, "lizzy_draping.csv")
+ #   kd3d.utility.export_cell_centre_csv(P, "lizzy_draping.csv")
     
     # Loading results
     # run_dir, fields, meta = kd3d.utility.load_drape_results('example_id', 

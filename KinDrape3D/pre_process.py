@@ -517,7 +517,7 @@ def tool_definition(tool):
             X -= (np.max(X) + np.min(X)) / 2
             Y -= (np.max(Y) + np.min(Y)) / 2
 
-        X, Y, Z = make_meshgrid_from_unordered(X, Y, Z)
+       # X, Y, Z = make_meshgrid_from_unordered(X, Y, Z)
         F = CT2DInt((X.ravel(), Y.ravel()), Z.ravel(), fill_value=np.min(Z))
 
     elif tool['tool_type'] == 'double_curved':

@@ -92,7 +92,8 @@ class TestKinDrape3D(unittest.TestCase):
         tool = {
             'tool_type': tool_type,
             'file_name': 'Hemisphere_example\\hemisphere_xyz.XYZ',
-            'centre': True
+            'centre': True,
+            "extend_surface": False,
         }
             
         # Mesh
@@ -158,7 +159,8 @@ class TestKinDrape3D(unittest.TestCase):
         tool = {
             'tool_type': tool_type,
             'file_name': 'Hemisphere_example\\hemisphere_xyz.XYZ',
-            'centre': True
+            'centre': True,
+            "extend_surface": False,
         }
                 
         # Mesh

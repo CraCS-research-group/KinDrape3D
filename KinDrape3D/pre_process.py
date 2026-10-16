@@ -15,6 +15,7 @@ Authors: Peter Hede Broberg, Christian Krogh, Bastian Schäfer, Jan Paul Wank,
 import numpy as np
 from scipy.interpolate import CloughTocher2DInterpolator as CT2DInt
 from scipy.interpolate import griddata
+from scipy.spatial import ConvexHull, cKDTree
 import warnings
 import meshio
 
@@ -516,9 +517,27 @@ def tool_definition(tool):
         if tool['centre']:
             X -= (np.max(X) + np.min(X)) / 2
             Y -= (np.max(Y) + np.min(Y)) / 2
-
-       # X, Y, Z = make_meshgrid_from_unordered(X, Y, Z)
-        F = CT2DInt((X.ravel(), Y.ravel()), Z.ravel(), fill_value=np.min(Z))
+            
+        if tool['extend_surface']:
+            # Generate extended point cloud
+            X_ext, Y_ext, Z_ext = extend_point_cloud(
+                X, Y, Z, width=1, n_layers=None
+            )
+            
+            # Smooth only the virtual heights
+            Z_ext = smooth_virtual_heights(
+                X_ext, Y_ext, Z_ext, n_original=len(Z)
+            )
+            
+            #X_ext, Y_ext, Z_ext = X, Y, Z
+            F = CT2DInt((X_ext.ravel(), Y_ext.ravel()), Z_ext.ravel(), 
+                        fill_value=np.nan)
+        else: # Legacy method only kept to satisfy testing
+            X_ext, Y_ext, Z_ext = make_meshgrid_from_unordered(X, Y, Z)
+            F = CT2DInt((X_ext.ravel(), Y_ext.ravel()), Z_ext.ravel(), 
+                        fill_value=np.min(Z))
+            
+        
 
     elif tool['tool_type'] == 'double_curved':
         X = tool['x_tool']
@@ -665,3 +684,159 @@ def make_meshgrid_from_unordered(X,Y,Z):
     )
 
     return grid_x, grid_y, grid_z
+
+def extend_point_cloud(X, Y, Z, width, spacing=None, n_layers=None):
+    """Extend a point cloud using local tangent-plane extrapolation."""
+
+    xyz = np.column_stack((X, Y, Z))
+    xy = xyz[:, :2]
+    
+    # Original boundary, ordered counter-clockwise
+    boundary = xy[ConvexHull(xy).vertices]
+    
+    
+    # Estimate point spacing if not specified
+
+    if spacing is None:
+        edges = np.roll(boundary, -1, axis=0) - boundary
+        spacing = np.median(np.linalg.norm(edges, axis=1))
+
+    if width <= 0 or spacing <= 0:
+        raise ValueError("width and spacing must be positive.")
+
+    tree = cKDTree(xy)
+    bases = []
+    offsets = []
+    #distances = np.linspace(width / 3, width, 3)
+    if n_layers is None:
+        n_layers = max(1, int(np.ceil(width / spacing)))
+    distances = np.linspace(width / n_layers, width, n_layers)
+
+    # Generate three layers of points outside each boundary edge
+    for p1, p2 in zip(boundary, np.roll(boundary, -1, axis=0)):
+        edge = p2 - p1
+        length = np.linalg.norm(edge)
+        normal = np.array([edge[1], -edge[0]]) / length
+
+        n = max(2, int(np.ceil(length / spacing)) + 1)
+        t = np.linspace(0, 1, n)
+        base = p1 + t[:, None] * edge
+
+        for distance in distances:
+            bases.append(base)
+            offsets.append(np.tile(distance * normal, (n, 1)))
+
+    # Add points along the outward directions at the corners
+    for i, point in enumerate(boundary):
+        e1 = point - boundary[i - 1]
+        e2 = boundary[(i + 1) % len(boundary)] - point
+    
+        n1 = np.array([e1[1], -e1[0]]) / np.linalg.norm(e1)
+        n2 = np.array([e2[1], -e2[0]]) / np.linalg.norm(e2)
+    
+        a1 = np.arctan2(n1[1], n1[0])
+        a2 = np.arctan2(n2[1], n2[0])
+        angle = (a2 - a1) % (2 * np.pi)
+    
+        for distance in distances:
+            n = max(2, int(np.ceil(distance * angle / spacing)) + 1)
+            theta = a1 + np.linspace(0, angle, n)[1:-1]
+    
+            if len(theta):
+                bases.append(np.tile(point, (len(theta), 1)))
+                offsets.append(distance * np.column_stack((
+                    np.cos(theta), np.sin(theta)
+                )))
+
+    bases = np.vstack(bases)
+    offsets = np.vstack(offsets)
+    xy_new = bases + offsets
+    
+    # Identify unique boundary locations
+    unique_bases, inverse = np.unique(
+        bases, axis=0, return_inverse=True
+    )
+    
+    # Heights from the original mould interpolation
+    F_original = CT2DInt(xy, Z)
+    z_base = F_original(unique_bases)
+    
+    # Calculate tangent gradients once per boundary location
+    neighbours = tree.query(
+        unique_bases, k=min(10, len(xy))
+    )[1]
+    
+    gradients = np.empty((len(unique_bases), 2))
+    
+    for i, ids in enumerate(neighbours):
+        A = np.column_stack((
+            np.ones(len(ids)),
+            xy[ids] - unique_bases[i]
+        ))
+        gradients[i] = np.linalg.lstsq(
+            A, Z[ids], rcond=None
+        )[0][1:]
+    
+    # Extrapolate all virtual points
+    z_new = z_base[inverse] + np.sum(
+        gradients[inverse] * offsets, axis=1
+    )
+
+    # Combine original and additional points
+    xyz_ext = np.vstack((xyz, np.column_stack((xy_new, z_new))))
+
+    return xyz_ext[:, 0], xyz_ext[:, 1], xyz_ext[:, 2]
+
+def smooth_virtual_heights(X, Y, Z, n_original,
+                           neighbours=24, iterations=4,
+                           relaxation=0.6):
+    """Smooth virtual point heights while preserving original points."""
+
+    xy = np.column_stack((X, Y))
+    z = np.asarray(Z, dtype=float).copy()
+
+    # Find nearest neighbours of each virtual point
+    tree = cKDTree(xy)
+    ids = tree.query(
+        xy[n_original:],
+        k=min(neighbours, len(z))
+    )[1]
+
+    ids = np.atleast_2d(ids)
+    
+    # Distance from virtual points to original mould points
+    original_tree = cKDTree(xy[:n_original])
+    
+    spacing = np.median(
+        original_tree.query(xy[:n_original], k=2)[0][:, 1]
+    )
+    distance = original_tree.query(xy[n_original:])[0]
+    
+    # Gradually increase smoothing away from the original mould
+    weight = np.clip((distance - 1.5 * spacing) / (2 * spacing), 0, 1)
+
+
+    # Iterative local plane smoothing
+    for _ in range(iterations):
+        z_new = z.copy()
+
+        for i, neighbours_ids in enumerate(ids, start=n_original):
+            delta = xy[neighbours_ids] - xy[i]
+
+            A = np.column_stack((
+                np.ones(len(neighbours_ids)),
+                delta
+            ))
+
+            # Height predicted by the fitted local plane
+            z_local = np.linalg.lstsq(
+                A, z[neighbours_ids], rcond=None
+            )[0][0]
+
+            z_new[i] = (
+                z[i] + relaxation * weight[i - n_original] * (z_local - z[i])
+                )
+
+        z = z_new
+
+    return z

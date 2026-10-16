@@ -34,6 +34,7 @@ def main():
             "tool_type": tool_type,
             "file_name": "Hemisphere_example/convex_manifold.msh",
             "centre": False,
+            "extend_surface": True,
         }
 
     elif tool_case == "hemisphere_fillet":
@@ -105,16 +106,16 @@ def main():
     # ---------------------------------------------------------------------
     mesh = {
         # Length of the fabric
-        "L": 0.3, 
+        "L": 2.1, 
         
         # Width of the fabric
-        "W": 0.3, 
+        "W": 5.1, 
         
         # Orientation of the fibres along the warp direction
         "orientation": 0.0, 
         
         # Cell spacing discretization
-        "d": 0.00492,   
+        "d": 0.00492*10,   
     }
 
     # ---------------------------------------------------------------------
@@ -122,7 +123,7 @@ def main():
     # ---------------------------------------------------------------------
     initial_conditions = {
         # Origin point on the mould
-        "drape_start_mould_xy": [0.0, 4.7], 
+        "drape_start_mould_xy": [0.0, 2.5],
         
         # Origin point on the fabric
         "drape_start_fabric_us": [mesh["L"] / 2, mesh["W"] / 2], 
@@ -149,7 +150,7 @@ def main():
         
         # Kinematic assumptions
         # Valid options: 'pure_shear', 'simple_shear', 'enhanced_simple_shear'
-        "kinematics": "enhanced_simple_shear", 
+        "kinematics": "pure_shear", 
         
         # Stabilizations for the simple shear and enhanced simple shear
         "stabilizations": {

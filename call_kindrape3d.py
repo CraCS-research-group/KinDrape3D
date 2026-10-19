@@ -197,6 +197,26 @@ def main():
         P, X, Y, Z, 
         label="In-plane shear [deg]")
     
+    ## Check of tool is fully covered by fabric
+    fully_covered, covered_mask = kd3d.post_process.check_mould_coverage(P, 
+                                                                         tool)
+
+    print(f"Full mould coverage: {fully_covered}")
+    print(f"Covered mould vertices: {covered_mask.mean():.1%}")
+    
+    ## Removal of cells
+    tool_cell_mask = kd3d.post_process.classify_drape_cells(P, tool)
+    
+    # Retain only cells on the original mould
+    P_tool = np.asarray(P)[tool_cell_mask]
+    shear_tool = results['sim_data']['Shear'][tool_cell_mask]
+    
+    # Plot
+    ax, fig = kd3d.utility.plot_drape_results(
+        shear_tool, 
+        P_tool, X, Y, Z, 
+        label="In-plane shear [deg]")
+    
     # Retrieve the outer contour
     nodes = results['sim_data']['Node']
     if mesh['orientation'] == 0: 

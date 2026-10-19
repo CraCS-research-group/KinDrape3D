@@ -8,6 +8,8 @@ Authors: Peter Hede Broberg, Christian Krogh, Bastian Schäfer, Jan Paul Wank,
          Luise Kärger, Brian Lau Verndal Bak, Esben Lindgaard
 """
 import numpy as np
+import meshio
+import matplotlib.tri as mtri
 
 def compute_e22_and_perp_strain(P, d):
     """
@@ -59,3 +61,66 @@ def compute_e22_and_perp_strain(P, d):
 
     return e22, e_perp
 
+def classify_drape_cells(P, tool):
+    """Identify fabric cells with centres inside the original mould."""
+
+    # Read original mould geometry
+    mesh = meshio.read(tool['file_name'])
+    xy = mesh.points[:, :2].copy()
+
+    # Apply same centring as in tool_definition
+    if tool['centre']:
+        xy -= (xy.max(axis=0) + xy.min(axis=0)) / 2
+
+    # Original mould triangulation
+    triangles = mesh.cells_dict['triangle']
+    triangulation = mtri.Triangulation(
+        xy[:, 0], xy[:, 1], triangles=triangles
+    )
+
+    # Fabric cell centres
+    centres = np.asarray(P).mean(axis=1)
+
+    # Check whether centres belong to an original mould triangle
+    cell_mask = triangulation.get_trifinder()(
+        centres[:, 0], centres[:, 1]
+    ) != -1
+
+    return cell_mask
+
+def check_mould_coverage(P, tool):
+    """Check whether all original mould vertices are covered by fabric."""
+
+    # Read original mould vertices
+    mesh = meshio.read(tool['file_name'])
+    vertex_ids = np.unique(mesh.cells_dict['triangle'])
+    xy = mesh.points[vertex_ids, :2].copy()
+
+    # Apply same centring as in tool_definition
+    if tool['centre']:
+        xy -= (mesh.points[:, :2].max(axis=0)
+               + mesh.points[:, :2].min(axis=0)) / 2
+
+    # Convert fabric cells into triangles
+    P = np.asarray(P)
+    fabric_xy, inverse = np.unique(
+        P[:, :, :2].reshape(-1, 2),
+        axis=0, return_inverse=True
+    )
+
+    ids = inverse.reshape(-1, 4)
+    triangles = np.vstack((
+        ids[:, [0, 1, 2]],
+        ids[:, [0, 2, 3]]
+    ))
+
+    # Check if each mould vertex is covered
+    triangulation = mtri.Triangulation(
+        fabric_xy[:, 0], fabric_xy[:, 1], triangles
+    )
+
+    covered = triangulation.get_trifinder()(
+        xy[:, 0], xy[:, 1]
+    ) != -1
+
+    return np.all(covered), covered

@@ -10,6 +10,8 @@ Authors: Peter Hede Broberg, Christian Krogh, Bastian Schäfer, Jan Paul Wank,
 import numpy as np
 import meshio
 import matplotlib.tri as mtri
+import matplotlib.pyplot as plt
+from scipy.spatial import cKDTree
 
 def compute_e22_and_perp_strain(P, d):
     """
@@ -63,7 +65,7 @@ def compute_e22_and_perp_strain(P, d):
 
 def classify_drape_cells(P, tool):
     """Identify fabric cells with centres inside the original mould."""
-
+    
     # Read original mould geometry
     mesh = meshio.read(tool['file_name'])
     xy = mesh.points[:, :2].copy()
@@ -124,3 +126,102 @@ def check_mould_coverage(P, tool):
     ) != -1
 
     return np.all(covered), covered
+
+def extract_flat_contours(tool_cell_mask, cell_inside_mask_1d, grid_sup, d_eff, 
+                          mesh):
+    """Extract the outer (cutting) contour of selected fabric cells."""
+    print("Grid spans:", (np.array(grid_sup) - 1) * d_eff)
+    print("Fabric L, W:", mesh['L'], mesh['W'])
+    
+    rows, cols = np.asarray(grid_sup, dtype=int) - 1
+
+    if cell_inside_mask_1d is None:
+        tool_mask = np.asarray(tool_cell_mask, dtype=bool)
+    else:
+        tool_mask = np.zeros(rows * cols, dtype=bool)
+        tool_mask[cell_inside_mask_1d] = tool_cell_mask
+
+    mask = tool_mask.reshape(rows, cols, order='F')
+
+    if not mask.any():
+        return []
+
+    # Find exposed cell edges
+    edges = []
+
+    for i, j in np.argwhere(mask):
+        if i == 0 or not mask[i - 1, j]:
+            edges.append(((i, j), (i, j + 1)))
+        if j == cols - 1 or not mask[i, j + 1]:
+            edges.append(((i, j + 1), (i + 1, j + 1)))
+        if i == rows - 1 or not mask[i + 1, j]:
+            edges.append(((i + 1, j + 1), (i + 1, j)))
+        if j == 0 or not mask[i, j - 1]:
+            edges.append(((i + 1, j), (i, j)))
+
+    # Connect edges into closed contours
+    links = {}
+    for a, b in edges:
+        links.setdefault(a, []).append(b)
+
+    contours = []
+
+    while links:
+        start = next(iter(links))
+        path = [start]
+        point, previous = start, None
+
+        while True:
+            candidates = links[point]
+
+            if previous is None or len(candidates) == 1:
+                index = 0
+            else:
+                # Choose left turn at corner contacts
+                dx = point[1] - previous[1]
+                dy = point[0] - previous[0]
+                index = np.argmax([
+                    dx * (q[0] - point[0])
+                    - dy * (q[1] - point[1])
+                    for q in candidates
+                ])
+
+            next_point = candidates.pop(index)
+            if not candidates:
+                del links[point]
+
+            previous, point = point, next_point
+            path.append(point)
+
+            if point == start:
+                break
+
+        contours.append(np.asarray(path, dtype=float))
+
+    # Select largest outer contour
+    def area(c):
+        return abs(np.sum(
+            c[:-1, 1] * c[1:, 0]
+            - c[1:, 1] * c[:-1, 0]
+        ))
+
+    contour = max(contours, key=area)
+
+    # Transform superset coordinates to fabric coordinates
+    alpha = np.deg2rad(mesh['orientation'])
+    c, s = np.cos(alpha), np.sin(alpha)
+    R = np.array([[c, -s], [s, c]])
+
+    sup_centre = np.array([rows, cols]) * d_eff / 2
+    fabric_centre = np.array([mesh['L'], mesh['W']]) / 2
+    """
+    contour = (
+        (contour * d_eff - sup_centre) @ R
+        + fabric_centre
+    )
+    """
+    delta = (contour * d_eff - sup_centre) @ R
+    delta[:, 0] *= -1
+
+    contour = delta + fabric_centre
+    return [contour]

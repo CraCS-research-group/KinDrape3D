@@ -54,7 +54,8 @@ def run_kindrape3d(tool, mesh, initial_conditions, analysis_options,
     """
     
     # --- Tool and analysis definition ---------------------------------------
-    F, X, Y, Z = kd3d.pre_process.tool_definition(tool)
+    F, X, Y, Z = kd3d.pre_process.tool_definition(tool, mesh, 
+                                                  initial_conditions)
     tool_data = {"F": F, "X": X, "Y": Y, "Z": Z}
 
     analysis_type = analysis_options["analysis_type"]

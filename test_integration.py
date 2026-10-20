@@ -46,7 +46,8 @@ class TestKinDrape3D(unittest.TestCase):
         # Initial conditions -- Starting point
         initial_conditions = {}
         initial_conditions['drape_start_mould_xy'] = [0,-0.9]
-        initial_conditions['drape_start_fabric_us'] =  [0.075,0.075]
+        initial_conditions['drape_start_fabric_us'] =  [mesh['L']-0.075-1e-10,
+                                                        0.075+1e-10]
         initial_conditions['ang'] = 0
         initial_conditions['pre_shear'] = 20
         

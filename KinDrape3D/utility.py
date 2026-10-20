@@ -22,6 +22,7 @@ import matplotlib.pyplot as plt
 from scipy.interpolate import CloughTocher2DInterpolator as CT2DInt
 import json
 from pathlib import Path
+from scipy.ndimage import gaussian_filter1d
 
 # -------------------------------------------------------------------------
 # Functions for saving and loading results
@@ -164,6 +165,30 @@ def export_cell_centre_csv(P, filename):
 # -------------------------------------------------------------------------
 # Functions for plotting results
 # -------------------------------------------------------------------------
+def plot_flat_contours(contours, start_us):
+    """Plot flat fabric contours and the original draping start point."""
+
+    fig, ax = plt.subplots()
+
+    for contour in contours:
+        # Smooth the closed contour
+        points = gaussian_filter1d(
+            contour[:-1], sigma=2, axis=0, mode='wrap'
+        )
+        points = np.vstack((points, points[0]))
+    
+        ax.plot(points[:, 1], points[:, 0], 'k-', linewidth=1.5)
+
+    ax.plot(start_us[1], start_us[0], 'ro', label='Start point')
+
+    ax.set_xlabel('s [m]')
+    ax.set_ylabel('u [m]')
+    ax.set_aspect('equal')
+    ax.legend()
+
+    plt.show()
+    return fig, ax
+
 def plot_fibres(fiber_data):
     fig = plt.figure()
     ax = fig.add_subplot(111, projection='3d')

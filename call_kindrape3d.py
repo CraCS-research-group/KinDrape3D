@@ -24,7 +24,7 @@ def main():
     # ---------------------------------------------------------------------
     # Valid choices: "point_cloud", "hemisphere_fillet", "hemisphere", "ramp",
     #                "double_curved"
-    tool_case = "point_cloud"
+    tool_case = "hemisphere_fillet"
     # ---------------------------------------------------------------------
     # Tool definition
     # ---------------------------------------------------------------------
@@ -106,16 +106,16 @@ def main():
     # ---------------------------------------------------------------------
     mesh = {
         # Length of the fabric
-        "L": 2.1, 
+        "L": 0.3, 
         
         # Width of the fabric
-        "W": 5.1, 
+        "W": 0.3, 
         
         # Orientation of the fibres along the warp direction
         "orientation": 0.0, 
         
         # Cell spacing discretization
-        "d": 0.00492*10,   
+        "d": 0.00492,   
     }
 
     # ---------------------------------------------------------------------
@@ -123,7 +123,7 @@ def main():
     # ---------------------------------------------------------------------
     initial_conditions = {
         # Origin point on the mould
-        "drape_start_mould_xy": [0.0, 2.5],
+        "drape_start_mould_xy": [0.0, 0.0],
         
         # Origin point on the fabric
         "drape_start_fabric_us": [mesh["L"] / 2, mesh["W"] / 2], 
@@ -150,7 +150,7 @@ def main():
         
         # Kinematic assumptions
         # Valid options: 'pure_shear', 'simple_shear', 'enhanced_simple_shear'
-        "kinematics": "pure_shear", 
+        "kinematics": "enhanced_simple_shear", 
         
         # Stabilizations for the simple shear and enhanced simple shear
         "stabilizations": {
@@ -196,21 +196,35 @@ def main():
         results['sim_data']['Shear'], 
         P, X, Y, Z, 
         label="In-plane shear [deg]")
-    
-    ## Check of tool is fully covered by fabric
+    """
+    ############### Functionalities for Lizzy ################################
+    # Check of tool is fully covered by fabric
     fully_covered, covered_mask = kd3d.post_process.check_mould_coverage(P, 
                                                                          tool)
 
     print(f"Full mould coverage: {fully_covered}")
     print(f"Covered mould vertices: {covered_mask.mean():.1%}")
     
-    ## Removal of cells
+    # Remove cells that are not in the original tool
     tool_cell_mask = kd3d.post_process.classify_drape_cells(P, tool)
-    
-    # Retain only cells on the original mould
     P_tool = np.asarray(P)[tool_cell_mask]
     shear_tool = results['sim_data']['Shear'][tool_cell_mask]
+
+    # Extract cutting contours of fabrics
+    contours = kd3d.post_process.extract_flat_contours(
+        tool_cell_mask, 
+        results['sim_data']['masks']['cell_inside_mask_1d'],
+        results['sim_data']['Grid'],
+        results['sim_data']['d'],
+        results['settings']['mesh']
+    )
     
+    # Plot cutting contour and original starting point
+    kd3d.utility.plot_flat_contours(
+        contours,
+        results['settings']['initial_conditions']['drape_start_fabric_us']
+    )
+
     # Plot
     ax, fig = kd3d.utility.plot_drape_results(
         shear_tool, 
@@ -226,14 +240,14 @@ def main():
         outer_contour, _ = kd3d.utility.find_masked_outer_contour(nodes, mask) 
         outer_contour = kd3d.utility.order_outer_contour(outer_contour)
     
+    # Export cell centre coordinates and fibre directions to a .csv file
+ #   kd3d.utility.export_cell_centre_csv(P_tool, "lizzy_draping.csv")
+    """
     # Saving the results
     kd3d.utility.save_drape_results(
         results['sim_data'], results['settings'], toc-tic, fig, ax, 
         "example_id", "run_id", save_figures=True,
         )
-    
-    # Export cell centre coordinates and fibre directions to a .csv file
- #   kd3d.utility.export_cell_centre_csv(P, "lizzy_draping.csv")
     
     # Loading results
     # run_dir, fields, meta = kd3d.utility.load_drape_results('example_id', 

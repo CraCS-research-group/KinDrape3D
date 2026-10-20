@@ -71,13 +71,14 @@ def setup_grid_and_initials(mesh, initial_conditions):
             compute_superset_masks(Grid, d, orientation, L, W, OrgNode, Org,
                 require_all_nodes=True, )
         )
-
+        
+        
     else:  # If the fabric is not oriented other than 0
         Grid, d = fabric_size_to_grid(
             L, W, d_in, dimensions_driving=False
         )
         OrgNode, Org = startpoints_to_initials(
-            start_xy, start_us, d, Grid, Ang
+            start_xy, start_us, d, Grid, Ang, L, W
         )
         node_outside_mask = None
         cell_inside_mask_1d = None
@@ -94,100 +95,42 @@ def setup_grid_and_initials(mesh, initial_conditions):
         },
     }
 
-def startpoints_to_initials(drape_start_mould_xy, drape_start_fabric_us, d, 
-                            grid, Ang):
+def startpoints_to_initials(drape_start_mould_xy, drape_start_fabric_us, d,
+                            grid, Ang, L=None, W=None):
+    """Initialise the unrotated fabric in the solver's row/column frame.
+
+    Physical coordinates: u increases transversely, s along the UD fibres.
+    Solver row i increases towards decreasing u; column j increases with s.
+    The returned Org is the global XY location of node OrgNode.
     """
-    Compute solver 'org_node' and 'org' from user start points.
+    rows, cols = map(int, grid)
+    if d <= 0 or rows < 2 or cols < 2:
+        raise ValueError("Invalid grid or cell spacing.")
 
-    Parameters
-    ----------
-    drape_start_mould_xy : array-like of length 2
-        2D start location on the mould plane used by the solver (x, y).
-    drape_start_fabric_us : array-like of length 2
-        2D start location on the fabric measured from the LOWER-LEFT corner 
-        (U to right, V up)
-    d : float
-        Discretization distance (cell size).
-    grid : list/tuple of two ints
-        [rows, cols] = number of grid nodes in U (length) and V (width).
+    span = (np.array([rows, cols]) - 1) * d
+    L = span[0] if L is None else L
+    W = span[1] if W is None else W
+    u, s = map(float, drape_start_fabric_us)
+    if not (0 <= u <= L and 0 <= s <= W):
+        raise ValueError("The starting point must lie within the fabric.")
 
-    Returns
-    -------
-    org_node : list [row, col]
-        Lower-left node of the cell that contains the drape_start_fabric point.
-        Uses bottom-left origin, i.e., row increases to the right, col upwards.
-    org : list [x, y]
-        Origin on the mould plane such that the lower-left node of that cell
-        is positioned consistently with the fabric offset. Specifically, the
-        continuous fabric point (U, V) maps to drape_start_mould_xy.
+    # Fabric coordinates -> solver grid coordinates, at alpha = 0.
+    start_sup = span / 2 + np.array([L / 2 - u, s - W / 2])
+    org_node = np.clip(np.floor(start_sup / d).astype(int),
+                       [0, 0], np.array([rows, cols]) - 2)
+    offset = start_sup - org_node * d
 
-    Notes
-    -----
-    - Node indexing:
-        cell lower-left node indices are (row=i0, col=j0) with
-            i0 = floor(U/d), j0 = floor(V/d).
-      We clamp i0 ∈ [0, cols-2], j0 ∈ [0, rows-2] so the cell exists.
-    - Positioning convention:
-        If node (i, j) maps to the 2D mould plane coordinate:
-            X(i,j) = org_x + i*d
-            Y(i,j) = org_y + j*d
-        then the continuous fabric point (U, V) maps to:
-            (org_x + U, org_y + V).
-        To place the start point exactly at drape_start_mould_xy, we set:
-            org = drape_start_mould_xy - (U, V).
-    """
-    rows, cols = int(grid[0]), int(grid[1])
+    if np.any((offset / d < 0.25) | (offset / d > 0.75)):
+        warnings.warn("Start point is close to a grid cell edge. The geodesic "
+                      "lines should be compute in cell centre for best "
+                      "performance. To alleviate this, change d.")
 
-    U, V = float(drape_start_fabric_us[0]), float(drape_start_fabric_us[1])
-    x_m, y_m = float(drape_start_mould_xy[0]), float(drape_start_mould_xy[1])
+    theta = np.deg2rad(Ang)
+    c, s = np.cos(theta), np.sin(theta)
+    R = np.array([[c, -s], [s, c]])
+    org = np.asarray(drape_start_mould_xy, dtype=float) - R @ offset
 
-    if d <= 0:
-        raise ValueError("Discretization distance d must be positive.")
-    if rows < 2 or cols < 2:
-        raise ValueError("Grid must have at least 2 nodes in each direction.")
-    if U < 0 or V < 0:
-        raise ValueError(
-            "drape_start_fabric_us must be measured from the lower-left "
-            "corner (non-negative)."
-            )
-
-    # Indices of the lower-left node of the containing cell
-    i0 = int(np.floor(U / d))
-    j0 = int(np.floor(V / d))
-
-    # Clamp to ensure the cell exists within the grid
-    i0 = max(0, min(i0, rows - 2))
-    j0 = max(0, min(j0, cols - 2))
-
-    org_node = [i0, j0]
-
-    # Fabric coordinates of lower-left node of the containing cell
-    u_node = i0 * d
-    v_node = j0 * d
-
-    # Origin on mould so that the (U,V) fabric point maps to the start point. 
-    translation_x = (U - u_node) 
-    translation_y = (V - v_node) 
-    org_x = x_m - translation_x 
-    org_y = y_m - translation_y 
-    
-    if ([abs(translation_x/d), abs(translation_y/d)] > [0.75] 
-            or [abs(translation_x/d), abs(translation_y/d)] < [0.25]):
-        warnings.warn(
-            "The start point is close to the cell edges. The geodesic lines"
-            " should be compute in cell centre for best performance. To "
-            "alleviate this, change the discretization d."
-            )
-
-    org = [org_x, org_y]
-    
-    c, s = np.cos(np.radians(Ang)), np.sin(np.radians(Ang))
-    R = np.array([[ c, -s],
-                  [ s,  c]])
-    
-    org = R @ org
-
-    return org_node, org
+    return org_node.tolist(), org
 
 def fabric_size_to_grid(L, W, d, dimensions_driving=False):
     """
@@ -196,9 +139,9 @@ def fabric_size_to_grid(L, W, d, dimensions_driving=False):
     Parameters
     ----------
     L : float
-        Fabric length along the warp direction.
+        Fabric length along the transverse (u) direction.
     W : float
-        Fabric width along the weft direction.
+        Fabric width along the UD fibre (s) direction.
     d : float
         Desired cell spacing.
     dimensions_driving : bool, optional
@@ -211,7 +154,7 @@ def fabric_size_to_grid(L, W, d, dimensions_driving=False):
     Returns
     -------
     grid : list of int
-        [rows, cols] = number of grid nodes (warp, weft).
+        [rows, cols] = number of grid nodes (transverse u, UD fibre s).
     d_eff : float
         Effective discretization distance actually used.
     """
@@ -241,87 +184,36 @@ def fabric_size_to_grid(L, W, d, dimensions_driving=False):
 
 def compute_superset_masks(grid_sup, d_eff, alpha_deg, L, W, org_node, org,
                            require_all_nodes=True):
+    """Mask original fabric nodes/cells within the computational superset.
+
+    The solver indices are [row, col], with rows in decreasing physical u.
+    Flattened cells follow F-order: CellNo = row + col * (rows - 1).
+    org_node and org are retained for backward compatibility, but are unused.
     """
-    Build masks in the UNDEFORMED superset plane.
+    rows, cols = map(int, grid_sup)
+    r, v = np.meshgrid(np.arange(rows) * d_eff,
+                       np.arange(cols) * d_eff, indexing='ij')
+    r -= (rows - 1) * d_eff / 2
+    v -= (cols - 1) * d_eff / 2
 
-    Inputs
-    ------
-    grid_sup : [rows_sup, cols_sup]
-    d_eff : float
-    alpha_deg : float
-    L, W : float
-    org_node : [row, col]  (lower-left node of start cell, superset indices)
-    org : [x0, y0]         (solver origin)
-    require_all_nodes : bool
-        If True: a cell is 'inside' only if all 4 corner nodes are inside.
-        If False: a cell is 'inside' if any of its 4 corner nodes are inside.
+    a = np.deg2rad(alpha_deg)
+    c, s = np.cos(a), np.sin(a)
 
-    Returns
-    -------
-    node_outside_mask : (rows_sup, cols_sup) bool
-        True where node is OUTSIDE polygon; False where inside/on-edge.
-    cell_inside_mask_1d : ( (rows_sup-1)*(cols_sup-1), ) bool
-        Row-major flattening with cell 0 at bottom-left, then rightwards,
-        then next row upwards.
-    corners_rot : (5,2) array
-        Closed polygon used for the test (rotated rectangle about center).
-    """
+    # Inverse of C + R(alpha) @ [L/2-u, s-W/2].
+    u = L / 2 - c * r - s * v
+    fibre_s = W / 2 - s * r + c * v
+    tol = 1e-12 * max(L, W, 1.0)
+    inside = ((u >= -tol) & (u <= L + tol)
+              & (fibre_s >= -tol) & (fibre_s <= W + tol))
 
-    rows_sup, cols_sup = int(grid_sup[0]), int(grid_sup[1])
+    corners = (inside[:-1, :-1], inside[1:, :-1],
+               inside[1:, 1:], inside[:-1, 1:])
+    if require_all_nodes:
+        cell_inside = np.logical_and.reduce(corners)
+    else:
+        cell_inside = np.logical_or.reduce(corners)
 
-    # translation vector t that places the grid in the mould XY frame
-    b_vec = np.array([org_node[0] * d_eff, org_node[1] * d_eff])
-    c_vec = np.array(org, dtype=float)
-    t_vec = c_vec - b_vec  # so node(i,j) sits at (t_x + i*d, t_y + j*d)
-
-    # node coordinate arrays in undeformed superset plane
-    X_sup = np.arange(cols_sup) * d_eff + t_vec[0]  # x uses column index
-    Y_sup = np.arange(rows_sup) * d_eff + t_vec[1]  # y uses row index
-
-    # rotated fabric polygon (about fabric center) placed at superset center
-    rad = np.deg2rad(alpha_deg)
-    c, s = np.cos(rad), np.sin(rad)
-    R = np.array([[c, -s], [s,  c]])
-    corners = np.array([
-        [-L/2, -W/2],
-        [-L/2,  W/2],
-        [ L/2,  W/2],
-        [ L/2, -W/2],
-        [-L/2, -W/2]
-    ], dtype=float)
-    T = np.array([t_vec[0] + (rows_sup - 1) * d_eff / 2.0,
-                  t_vec[1] + (cols_sup - 1) * d_eff / 2.0], dtype=float)
-    corners_rot = T + corners @ R.T  # (5,2), closed
-
-    # --- node mask: outside = True ---
-    node_outside_mask = np.zeros((rows_sup, cols_sup), dtype=bool)
-    for j in range(rows_sup):         # row index -> y
-        y = Y_sup[j]
-        for i in range(cols_sup):     # col index -> x
-            x = X_sup[i]
-            inside = _point_in_poly(x, y, corners_rot)
-            node_outside_mask[j, i] = not inside
-
-    # --- cell mask (2D), then flatten to 1D in requested order ---
-    cell_inside_mask_2d = np.zeros((rows_sup - 1, cols_sup - 1), dtype=bool)
-    for j in range(rows_sup - 1):     # cell row (bottom to top)
-        for i in range(cols_sup - 1): # cell col (left to right)
-            # corner nodes: (j,i), (j,i+1), (j+1,i+1), (j+1,i)
-            n00 = not node_outside_mask[j,   i  ]
-            n10 = not node_outside_mask[j,   i+1]
-            n11 = not node_outside_mask[j+1, i+1]
-            n01 = not node_outside_mask[j+1, i  ]
-            if require_all_nodes:
-                cell_inside = n00 and n10 and n11 and n01
-            else:
-                cell_inside = n00 or n10 or n11 or n01
-            cell_inside_mask_2d[j, i] = cell_inside
-
-    # Flatten with cell 0 at bottom-left, then rightwards, then upwards:
-    # flat_idx = j*(cols_sup-1) + i
-    cell_inside_mask_1d = cell_inside_mask_2d.reshape(-1, order='C')
-
-    return node_outside_mask, cell_inside_mask_1d
+    return ~inside, cell_inside.ravel(order='F')
 
 def preprocess_superset(
     L, W, d, alpha_deg,
@@ -336,13 +228,14 @@ def preprocess_superset(
     Build a superset grid for a fabric rotated by alpha_deg (rotation about 
     fabric CENTER).
     Returns solver-ready: grid_sup, d_eff, org_node, org, ang_sup.
-    Conventions: rows↔Length(X,U), cols↔Width(Y,V), bottom-left origin.
+    Row indices increase towards decreasing physical u; columns increase with s.
     """
 
     if d <= 0: raise ValueError("d must be positive.")
     if L <= 0 or W <= 0: raise ValueError("L and W must be positive.")
     U, S = map(float, drape_start_fabric_us)
-    if U < 0 or S < 0: raise ValueError("drape_start_fabric_us must be ≥ 0.")
+    if not (0 <= U <= L and 0 <= S <= W):
+        raise ValueError("The starting point must lie within the fabric.")
     x_m, y_m = map(float, drape_start_mould_xy)
 
     # Node counts for the unrotated fabric (used for d_eff if dimensions drive)
@@ -380,7 +273,8 @@ def preprocess_superset(
     # Map a fabric point (U,V) (measured from lower-left) to superset (û, v̂):
     # 1) shift to fabric center, 2) rotate, 3) shift to superset center C
     def us_to_hat(US):
-        us_centered = np.array(US) - np.array([L/2, W/2])
+        us_centered = np.asarray(US) - np.array([L/2, W/2])
+        us_centered[0] *= -1  # Solver rows run opposite to physical u
         return C + R @ us_centered
 
     # Superset coordinates of the *continuous* fabric start point
@@ -400,15 +294,12 @@ def preprocess_superset(
     translation_x = (uhat - uhat_node)
     translation_y = (shat - shat_node) 
     
-    org_x = x_m - translation_x
-    org_y = y_m - translation_y
-    org = [org_x, org_y]
-    
-    if ([abs(translation_x/d), abs(translation_y/d)] > [0.75] 
-            or [abs(translation_x/d), abs(translation_y/d)] < [0.25]):
+    offset = np.abs(np.array([translation_x, translation_y])) / d_eff
+
+    if np.any((offset < 0.25) | (offset > 0.75)):
         warnings.warn(
             "The start point is close to the cell edges. The geodesic lines"
-            " should be compute in cell centre for best performance. To "
+            " should be computed near the cell centre. To "
             "alleviate this, change the discretization d."
             )
     
@@ -419,7 +310,10 @@ def preprocess_superset(
     R = np.array([[ c, -s],
                   [ s,  c]])
     
-    org = R @ org
+    org = np.array([x_m, y_m]) - R @ np.array([
+        translation_x, translation_y
+    ])
+
 
     # Initial drape direction
     drape_dir = float(theta_deg) - float(alpha_deg)
@@ -457,7 +351,7 @@ def _point_in_poly(x, y, poly_xy): # May be vectorized for performance
 # Functions for tool initializations
 # -------------------------------------------------------------------------
 
-def tool_definition(tool):
+def tool_definition(tool, mesh_dic, initial_conditions):
     """
     Constructs a surface interpolator F(x, y) and corresponding mesh grid 
     (X, Y, Z) from a tool definition dictionary.
@@ -520,8 +414,10 @@ def tool_definition(tool):
             
         if tool['extend_surface']:
             # Generate extended point cloud
+            width = estimate_extension_width(X, Y, mesh_dic, 
+                                             initial_conditions)
             X_ext, Y_ext, Z_ext = extend_point_cloud(
-                X, Y, Z, width=1, n_layers=None
+                X, Y, Z, width=width, n_layers=None
             )
             
             # Smooth only the virtual heights
@@ -840,3 +736,68 @@ def smooth_virtual_heights(X, Y, Z, n_original,
         z = z_new
 
     return z
+
+def estimate_extension_width(X, Y, mesh, initial_conditions,
+                             margin_cells=0):
+    """Estimate virtual extension width from the fabric superset."""
+
+    L, W, d = mesh['L'], mesh['W'], mesh['d']
+    alpha = np.deg2rad(mesh['orientation'])
+    theta = np.deg2rad(
+        initial_conditions['ang'] - mesh['orientation']
+    )
+
+    # Superset dimensions (same as preprocess_superset)
+    c, s = np.cos(alpha), np.sin(alpha)
+    Lsup = abs(L*c) + abs(W*s)
+    Wsup = abs(L*s) + abs(W*c)
+
+    size = np.ceil(np.array([Lsup, Wsup]) / d) * d
+    size += 2 * margin_cells * d
+
+    # Starting point in superset coordinates
+    R_alpha = np.array([[c, -s], [s, c]])
+    start_fabric = np.asarray(
+        initial_conditions['drape_start_fabric_us']
+    )
+    start_offset = start_fabric - np.array([L, W]) / 2
+    start_offset[0] *= -1  # Solver rows run opposite to physical u
+    start_sup = size / 2 + R_alpha @ start_offset
+
+    # Project superset corners onto mould XY coordinates
+    corners = np.array([[0, 0], [1, 0], [1, 1], [0, 1]]) * size
+
+    c, s = np.cos(theta), np.sin(theta)
+    R = np.array([[c, -s], [s, c]])
+
+    corners = (
+        np.asarray(initial_conditions['drape_start_mould_xy'])
+        + (corners - start_sup) @ R.T
+    )
+
+    # Original mould convex hull
+    xy = np.column_stack((X, Y))
+    hull = ConvexHull(xy)
+    boundary = xy[hull.vertices]
+    edges = np.roll(boundary, -1, axis=0) - boundary
+
+    # Maximum distance of superset corners outside mould
+    width = 0.0
+
+    for point in corners:
+        if np.all(hull.equations[:, :2] @ point
+                  + hull.equations[:, 2] <= 1e-10):
+            continue
+
+        t = np.clip(
+            np.sum((point - boundary) * edges, axis=1)
+            / np.sum(edges**2, axis=1), 0, 1
+        )
+
+        closest = boundary + t[:, None] * edges
+        width = max(
+            width, np.linalg.norm(point - closest, axis=1).min()
+        )
+
+    # Add numerical margin only if extension is necessary
+    return width + 3*d if width > 0 else 0.0
